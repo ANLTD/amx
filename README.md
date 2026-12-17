@@ -9,4 +9,4 @@ The specification is being written. It will appear here soon.
 ## Branches
 
 - `dev` — work in progress. Send pull requests here.
-- `main` — published specification. Every merge into `main` is mirrored to Memocore, and the site reads it from there.
+- `main` — published specification. Every merge into `main` mirrors the `spec/` folder to Memocore, and the site reads it from there.

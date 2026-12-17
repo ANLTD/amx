@@ -1,5 +1,5 @@
-// Mirrors every .md file of this repository into a Memocore project.
-// One memo per file; the memo title is the file path (the sync key).
+// Mirrors the .md files of the spec/ folder into a Memocore project.
+// One memo per file; the memo title is the path inside spec/ (the sync key).
 // Git is the source of truth: memos are created, updated and deleted to match.
 //
 // Env: MEMOCORE_API_KEY (mc_ck_...), MEMOCORE_PROJECT_ID, MEMOCORE_URL (optional).
@@ -13,7 +13,7 @@ const KEY = process.env.MEMOCORE_API_KEY;
 const PROJECT = process.env.MEMOCORE_PROJECT_ID;
 const SHA = (process.env.GITHUB_SHA || 'local').slice(0, 7);
 const DRY = process.argv.includes('--dry-run');
-const ROOT = process.cwd();
+const ROOT = path.resolve('spec');
 const PAGE = 90;
 
 if (!KEY || !PROJECT) {

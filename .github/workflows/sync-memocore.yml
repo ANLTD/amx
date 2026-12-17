@@ -3,6 +3,10 @@ name: Sync to Memocore
 on:
   push:
     branches: [main]
+    paths:
+      - 'spec/**'
+      - 'scripts/sync-memocore.mjs'
+      - '.github/workflows/sync-memocore.yml'
   workflow_dispatch:
 
 concurrency:
