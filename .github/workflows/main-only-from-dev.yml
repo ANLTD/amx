@@ -1,0 +1,25 @@
+name: Main accepts only dev
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  only-from-dev:
+    name: only-from-dev
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source branch
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" != "dev" ] || [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            echo "::error::Pull requests into main are accepted only from the dev branch of $BASE_REPO. Please target dev instead."
+            exit 1
+          fi
+          echo "OK: $HEAD_REPO:$HEAD_REF"
