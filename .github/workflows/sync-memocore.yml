@@ -1,0 +1,27 @@
+name: Sync to Memocore
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: memocore-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Mirror .md files to Memocore
+        run: node scripts/sync-memocore.mjs
+        env:
+          MEMOCORE_API_KEY: ${{ secrets.MEMOCORE_API_KEY }}
+          MEMOCORE_PROJECT_ID: 6b233e66e745552e06a5d617
