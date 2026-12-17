@@ -1,13 +1,17 @@
 name: Sync to Memocore
 
+# A published GitHub Release is the published version of the spec.
+# Its spec/ folder is mirrored to Memocore, where the site reads it.
+# Pre-releases are skipped. Run by hand with a tag to re-sync a release.
+
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'spec/**'
-      - 'scripts/sync-memocore.mjs'
-      - '.github/workflows/sync-memocore.yml'
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to sync, e.g. v0.1
+        required: true
 
 concurrency:
   group: memocore-sync
@@ -18,14 +22,18 @@ permissions:
 
 jobs:
   sync:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Mirror .md files to Memocore
+      - name: Mirror spec/ to Memocore
         run: node scripts/sync-memocore.mjs
         env:
           MEMOCORE_API_KEY: ${{ secrets.MEMOCORE_API_KEY }}
           MEMOCORE_PROJECT_ID: ${{ vars.MEMOCORE_PROJECT_ID }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}

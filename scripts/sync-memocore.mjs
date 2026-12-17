@@ -11,7 +11,7 @@ import path from 'node:path';
 const BASE = (process.env.MEMOCORE_URL || 'https://memocore.ai').replace(/\/+$/, '') + '/api/v1';
 const KEY = process.env.MEMOCORE_API_KEY;
 const PROJECT = process.env.MEMOCORE_PROJECT_ID;
-const SHA = (process.env.GITHUB_SHA || 'local').slice(0, 7);
+const RELEASE = process.env.RELEASE_TAG || 'local';
 const DRY = process.argv.includes('--dry-run');
 const ROOT = path.resolve('spec');
 const PAGE = 90;
@@ -84,7 +84,7 @@ for (const m of remote) {
 }
 
 const stats = { created: 0, updated: 0, unchanged: 0, deleted: 0 };
-const changes = `Sync from git ${SHA}`;
+const changes = `Release ${RELEASE}`;
 
 for (const file of files) {
 	const content = await readFile(path.join(ROOT, file), 'utf8');

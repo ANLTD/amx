@@ -6,7 +6,10 @@ The specification is being written. It will appear here soon.
 
 - Site: https://amx.anagentbox.com
 
-## Branches
+## Contributing
 
-- `dev` — work in progress. Send pull requests here.
-- `main` — published specification. Every merge into `main` mirrors the `spec/` folder to Memocore, and the site reads it from there.
+Send pull requests to `main`. It holds the current draft of the specification.
+
+## Releases
+
+Published versions are [GitHub Releases](https://github.com/ANLTD/amx-protocol/releases) with tags like `v0.1`. Each release mirrors the `spec/` folder to Memocore, and the site reads it from there.
