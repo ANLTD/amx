@@ -24,4 +24,4 @@ jobs:
         run: node scripts/sync-memocore.mjs
         env:
           MEMOCORE_API_KEY: ${{ secrets.MEMOCORE_API_KEY }}
-          MEMOCORE_PROJECT_ID: 6b233e66e745552e06a5d617
+          MEMOCORE_PROJECT_ID: ${{ vars.MEMOCORE_PROJECT_ID }}
