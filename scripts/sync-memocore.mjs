@@ -59,6 +59,21 @@ async function remoteMemos() {
 	return all.filter((m) => typeof m.title === 'string' && m.title.endsWith('.md'));
 }
 
+// First plain paragraph, without Markdown marks, up to 200 chars.
+function previewOf(md) {
+	const para = md
+		.split(/\n\s*\n/)
+		.map((p) => p.trim())
+		.find((p) => p && !/^(#|```|[-*+] |\d+\. |\||>)/.test(p));
+	if (!para) return '';
+	const text = para
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+		.replace(/[*_`~]/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	return text.length > 200 ? text.slice(0, 199).trimEnd() + '…' : text;
+}
+
 const files = await localFiles();
 const remote = await remoteMemos();
 const byTitle = new Map();
@@ -73,22 +88,23 @@ const changes = `Sync from git ${SHA}`;
 
 for (const file of files) {
 	const content = await readFile(path.join(ROOT, file), 'utf8');
+	const body = { content, format: 'markdown', preview: previewOf(content), changes };
 	const memo = byTitle.get(file);
 	if (!memo) {
 		console.log(`+ ${file}`);
-		if (!DRY) await api('POST', '/memos', { project_id: PROJECT, title: file, content, changes });
+		if (!DRY) await api('POST', '/memos', { project_id: PROJECT, title: file, ...body });
 		stats.created++;
 		continue;
 	}
 	byTitle.delete(file);
 	const full = await api('GET', `/memos/${encodeURIComponent(memo.id)}`);
-	const current = (full.item ?? full).content ?? '';
-	if (current === content) {
+	const current = full.item ?? full;
+	if (current.content === content && current.format === 'markdown' && current.preview === body.preview) {
 		stats.unchanged++;
 		continue;
 	}
 	console.log(`~ ${file}`);
-	if (!DRY) await api('PUT', `/memos/${encodeURIComponent(memo.id)}`, { content, changes });
+	if (!DRY) await api('PUT', `/memos/${encodeURIComponent(memo.id)}`, body);
 	stats.updated++;
 }
 
