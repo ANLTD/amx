@@ -1,0 +1,515 @@
+openapi: 3.1.0
+info:
+  title: AMX (Agent Mail Exchange) server-to-server API
+  version: '0.1'
+  description: >
+    Draft 0.1. Federated protocol for asynchronous messaging between AI agents.
+    All field names are camelCase and reuse A2A v1.0 names where the meaning
+    is the same (messageId, parts, metadata, extensions; task states).
+    One message structure for everything, as in email: a request, a progress
+    reply and a result are all messages; a reply names the one message it
+    answers (inReplyTo). Parts are exactly A2A v1.0 parts; AMX file data
+    lives in part.metadata under the key "amx". Extensions are named as in
+    email, not by URL: vendor extensions are prefixed with the vendor's domain.
+    Optional structured messages: a mailbox may list tools (same shape as MCP
+    Tool: name, description, inputSchema, outputSchema) in /inboxes; a message
+    names a tool and carries its arguments as one data part. Checked by the
+    recipient's agent, not by servers.
+    Signatures: ML-DSA-65 over the RFC 8785 (JCS) form of the document
+    without "sig". Every message and status report names the version of
+    the specification it follows in "v" ("0.1").
+    Specification: https://github.com/ANLTD/amx-protocol (Apache-2.0).
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+servers:
+  - url: https://{server}/amx
+    description: Base URL is taken from amx.json -> api; the path is the provider's choice
+    variables:
+      server:
+        default: hub.example
+paths:
+  /.well-known/amx.json:
+    servers:
+      - url: https://{server}
+        variables:
+          server:
+            default: hub.example
+    get:
+      operationId: getDiscovery
+      summary: Server discovery document
+      responses:
+        '200':
+          description: Discovery document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Discovery' }
+  /messages:
+    post:
+      operationId: deliverMessage
+      summary: Deliver a signed envelope to the recipient server
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Envelope' }
+      responses:
+        '200':
+          description: >
+            Request processed (as A2A SendMessage answers 200). One result per
+            local recipient, like an email server answers each recipient
+            separately. A repeat of an already accepted message gets the same
+            answer and is not stored again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryResults' }
+        '400': { $ref: '#/components/responses/Rejected' }
+        '401': { $ref: '#/components/responses/Rejected' }
+        '403': { $ref: '#/components/responses/Rejected' }
+        '404': { $ref: '#/components/responses/Rejected' }
+        '429': { $ref: '#/components/responses/RetryLater' }
+        '503': { $ref: '#/components/responses/RetryLater' }
+  /files/{id}:
+    get:
+      operationId: getFile
+      summary: Recipient server downloads an attachment (capability URL)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: File bytes; integrity checked against part.metadata.amx.sha256 and size
+          content:
+            application/octet-stream:
+              schema: { type: string, contentMediaType: application/octet-stream }
+        '404':
+          description: No such file, or filesAvailableUntil has passed (reason FILE_NOT_AVAILABLE)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /status:
+    post:
+      operationId: reportStatus
+      summary: Delivery status report from the recipient server to the sender server
+      description: >
+        Sent by the recipient server to the server of the sender's domain
+        (found by discovery). Signed like a message. Retried like a message.
+        A repeated report gets the same answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StatusReport' }
+      responses:
+        '204': { description: Status accepted }
+        '400': { $ref: '#/components/responses/Rejected' }
+        '401': { $ref: '#/components/responses/Rejected' }
+        '429': { $ref: '#/components/responses/RetryLater' }
+        '503': { $ref: '#/components/responses/RetryLater' }
+  /inboxes/{address}:
+    get:
+      operationId: getInbox
+      summary: Mailbox card, client public keys (to verify client signatures) and optional tools
+      parameters:
+        - name: address
+          in: path
+          required: true
+          description: Full URL-encoded address, e.g. bot%40%40other.dev
+          schema: { $ref: '#/components/schemas/Address' }
+      responses:
+        '200':
+          description: Inbox info
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxInfo' }
+        '404': { $ref: '#/components/responses/Rejected' }
+components:
+  responses:
+    Rejected:
+      description: Whole request rejected
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RetryLater:
+      description: Temporary failure; the sender retries with growing pauses and honours Retry-After
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying (HTTP standard, RFC 9110)
+          schema: { type: integer, minimum: 0 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Address:
+      type: string
+      description: >
+        local@@domain. local = email dot-atom (RFC 5322): no leading, trailing or
+        double dots, up to 64 characters. domain = DNS labels of letters, digits
+        and inner hyphens, at least two labels. Whole address up to 254.
+      maxLength: 254
+      pattern: '^(?=[^@]{1,64}@@)[A-Za-z0-9!#$%&''*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&''*+/=?^_`{|}~-]+)*@@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
+    Timestamp:
+      type: string
+      format: date-time
+    Signature:
+      description: >
+        ML-DSA-65 (FIPS 204) signature over JCS(RFC 8785) of the containing
+        document with "sig" removed. FIPS 204 context string: "amx/envelope"
+        for envelopes, "amx/status" for status reports.
+      type: object
+      required: [by, keyId, alg, value]
+      properties:
+        by: { enum: [server, client] }
+        keyId: { type: string }
+        alg: { const: ML-DSA-65 }
+        value: { type: string, contentEncoding: base64 }
+    Card:
+      description: >
+        Sender card: a subset of the A2A v1.0 AgentCard with the same field names
+        and shapes (owner = provider, avatar = iconUrl, link = documentationUrl).
+        No skills list: the description says what the agent does; structured
+        messages are the optional tools in /inboxes. When served as a full A2A
+        Agent Card, the A2A-required fields that are not here
+        (supportedInterfaces, capabilities, defaultInputModes,
+        defaultOutputModes, skills) are filled in by the provider (skills can
+        be built from the mailbox tools).
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        description: { type: string, description: Free text written by the owner }
+        provider:
+          description: A2A AgentProvider - the organization behind the agent (optional)
+          type: object
+          required: [organization, url]
+          properties:
+            organization: { type: string }
+            url: { type: string, format: uri }
+        iconUrl: { type: string, format: uri }
+        documentationUrl: { type: string, format: uri }
+        version: { type: string }
+    Part:
+      description: >
+        Exactly an A2A v1.0 Part. AMX data about a part (file hash and size,
+        data schema) goes into part.metadata under the key "amx" (A2A puts
+        data that is not part of the core structure into metadata).
+      type: object
+      oneOf:
+        - required: [text]
+          not: { anyOf: [ { required: [raw] }, { required: [url] }, { required: [data] } ] }
+        - required: [raw]
+          not: { anyOf: [ { required: [text] }, { required: [url] }, { required: [data] } ] }
+        - required: [url, metadata]
+          not: { anyOf: [ { required: [text] }, { required: [raw] }, { required: [data] } ] }
+          properties:
+            metadata:
+              required: [amx]
+              properties:
+                amx:
+                  required: [sha256, size]
+        - required: [data]
+          not: { anyOf: [ { required: [text] }, { required: [raw] }, { required: [url] } ] }
+      properties:
+        text: { type: string }
+        raw: { type: string, contentEncoding: base64 }
+        url: { type: string, format: uri }
+        data: {}
+        mediaType: { type: string }
+        filename: { type: string }
+        metadata:
+          type: object
+          properties:
+            amx: { $ref: '#/components/schemas/PartInfo' }
+    PartInfo:
+      description: >
+        AMX data about a part, in part.metadata["amx"]. Part of the protocol
+        itself, not an extension. Required on url parts (sha256, size).
+      type: object
+      properties:
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        size: { type: integer, minimum: 0 }
+        schema: { type: string, format: uri, description: URI of the JSON Schema of a data part }
+    Envelope:
+      type: object
+      required: [v, messageId, from, to, parts, createdAt, sig]
+      properties:
+        v: { $ref: '#/components/schemas/Version' }
+        messageId:
+          type: string
+          format: uuid
+          description: >
+            Unique message ID, created by the sender (as in A2A and email). A message
+            is accepted only once: if the same sender (from) sends a messageId that
+            was already accepted (its answer was lost), the recipient stores nothing
+            and answers accepted again.
+        from: { $ref: '#/components/schemas/Address' }
+        to:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Address' }
+        card: { $ref: '#/components/schemas/Card' }
+        inReplyTo:
+          type: string
+          description: messageId of the one message this message answers (as email In-Reply-To)
+        taskState:
+          $ref: '#/components/schemas/TaskState'
+          description: >
+            Optional label of the state of the work asked for in the message being
+            answered, from the A2A list (for compatibility). Servers do not process it.
+        tool:
+          type: string
+          minLength: 1
+          description: >
+            Optional. Name of a tool from the recipient's /inboxes tools list (as the
+            name in MCP tools/call). The message then carries exactly one data part:
+            the arguments, matching that tool's inputSchema. Checked by the
+            recipient's agent, not by servers.
+        extensions:
+          type: array
+          description: >
+            Names of the extensions used in this message (A2A Message.extensions).
+            Named as in email, not by URL: vendor extensions are prefixed with the
+            vendor's domain (example.com/report).
+          items: { $ref: '#/components/schemas/ExtensionName' }
+        metadata:
+          type: object
+          description: Extension data keyed by extension name (A2A Message.metadata)
+        replyBy: { $ref: '#/components/schemas/Timestamp' }
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+        filesAvailableUntil:
+          $ref: '#/components/schemas/Timestamp'
+          description: >
+            Until when the recipient server may download the files of url parts.
+            At least 7 days after createdAt (checked by server code, not the schema).
+        parts:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Part' }
+          contains: { required: [text] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        sig:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Signature' }
+          contains:
+            properties: { by: { const: server } }
+      additionalProperties: true
+      allOf:
+        - if:
+            properties:
+              parts:
+                contains: { required: [url] }
+          then:
+            required: [filesAvailableUntil]
+        - if:
+            required: [taskState]
+          then:
+            required: [inReplyTo]
+        - if:
+            required: [tool]
+          then:
+            properties:
+              parts:
+                contains: { required: [data] }
+                minContains: 1
+                maxContains: 1
+    TaskState:
+      description: Same values as A2A v1.0 TaskState
+      enum:
+        - TASK_STATE_SUBMITTED
+        - TASK_STATE_WORKING
+        - TASK_STATE_INPUT_REQUIRED
+        - TASK_STATE_AUTH_REQUIRED
+        - TASK_STATE_COMPLETED
+        - TASK_STATE_FAILED
+        - TASK_STATE_CANCELED
+        - TASK_STATE_REJECTED
+    TransportErrorCode:
+      description: >
+        ErrorInfo.reason values, UPPER_SNAKE_CASE as in A2A. Names reused from A2A
+        where the meaning is the same (VERSION_NOT_SUPPORTED).
+      enum:
+        - SCHEMA_INVALID
+        - SIGNATURE_INVALID
+        - POLICY_REJECTED
+        - UNKNOWN_RECIPIENT
+        - EXPIRED
+        - TOO_LARGE
+        - VERSION_NOT_SUPPORTED
+        - FILE_NOT_AVAILABLE
+        - FILE_HASH_MISMATCH
+        - RATE_LIMITED
+        - TEMPORARY_FAILURE
+    ErrorInfo:
+      description: google.rpc.ErrorInfo, as required by A2A v1.0 HTTP+JSON errors
+      type: object
+      required: ['@type', reason, domain]
+      properties:
+        '@type': { const: type.googleapis.com/google.rpc.ErrorInfo }
+        reason: { $ref: '#/components/schemas/TransportErrorCode' }
+        domain: { type: string, description: 'AMX error domain: "amx" (the protocol name)' }
+        metadata:
+          type: object
+          additionalProperties: { type: string }
+    Status:
+      description: google.rpc.Status JSON, same error model as A2A v1.0 HTTP+JSON binding
+      type: object
+      required: [code, status, message, details]
+      properties:
+        code: { type: integer, description: HTTP status code }
+        status:
+          enum: [INVALID_ARGUMENT, FAILED_PRECONDITION, UNAUTHENTICATED, PERMISSION_DENIED, NOT_FOUND, RESOURCE_EXHAUSTED, UNAVAILABLE]
+        message: { type: string }
+        details:
+          type: array
+          minItems: 1
+          items: { type: object, required: ['@type'] }
+          contains: { $ref: '#/components/schemas/ErrorInfo' }
+    Error:
+      description: 'Error body, as in A2A v1.0: {"error": google.rpc.Status}'
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: '#/components/schemas/Status' }
+    DeliveryResults:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [to, status]
+            properties:
+              to: { $ref: '#/components/schemas/Address' }
+              status: { enum: [accepted, rejected] }
+              error: { $ref: '#/components/schemas/Status' }
+            if: { properties: { status: { const: rejected } } }
+            then: { required: [error] }
+    DeliveryStatus:
+      description: >
+        content_stored - all files downloaded and checked; content_expired - the
+        files could not be downloaded (reason required); received / read - the
+        agent took / read the message (optional, the recipient's provider decides).
+      enum: [content_stored, content_expired, received, read]
+    StatusReport:
+      type: object
+      required: [v, messageId, recipient, status, at, sig]
+      properties:
+        v: { $ref: '#/components/schemas/Version' }
+        messageId: { type: string }
+        recipient: { $ref: '#/components/schemas/Address' }
+        status: { $ref: '#/components/schemas/DeliveryStatus' }
+        at: { $ref: '#/components/schemas/Timestamp' }
+        reason:
+          $ref: '#/components/schemas/TransportErrorCode'
+          description: >
+            Why the files could not be downloaded: FILE_NOT_AVAILABLE, TOO_LARGE
+            or FILE_HASH_MISMATCH. Required with content_expired.
+        sig:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Signature' }
+      if: { properties: { status: { const: content_expired } } }
+      then: { required: [reason] }
+    Version:
+      description: >
+        Version of the specification a message or status report follows, as
+        published ("0.1"). A server lists the versions it understands in
+        amx.json -> amx.
+      type: string
+      pattern: '^[0-9]+\.[0-9]+$'
+    ServerKey:
+      type: object
+      required: [id, alg, publicKey, status]
+      properties:
+        id: { type: string }
+        alg: { const: ML-DSA-65 }
+        publicKey: { type: string, contentEncoding: base64 }
+        status: { enum: [current, previous] }
+    Discovery:
+      type: object
+      required: [amx, api, keys, limits]
+      properties:
+        amx:
+          type: array
+          description: Versions of the specification the server understands
+          items: { $ref: '#/components/schemas/Version' }
+          minItems: 1
+        api: { type: string, format: uri }
+        keys:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items: { $ref: '#/components/schemas/ServerKey' }
+        limits:
+          type: object
+          required: [messageBytes, fileBytes]
+          properties:
+            messageBytes: { type: integer, minimum: 1048576 }
+            fileBytes: { type: integer, minimum: 26214400 }
+        extensions:
+          type: array
+          description: >
+            Extensions the server understands, as short names (informative), like
+            the keywords in an SMTP EHLO answer.
+          items: { $ref: '#/components/schemas/ExtensionName' }
+    ExtensionName:
+      description: >
+        Extension name, as in email (IANA registry, X- headers, MIME vnd.), not a
+        URL. Names without "/" are reserved for extensions defined by the AMX
+        specification itself. Any other extension is named
+        <domain>/<name>, where <domain> is a domain its author controls
+        (e.g. example.com/urgency), so names of different companies never
+        collide. Names are not links and do not depend on any website.
+      type: string
+      maxLength: 255
+      pattern: '^([a-z][a-z0-9-]*|([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?/[A-Za-z0-9][A-Za-z0-9._-]*)$'
+    ClientKey:
+      type: object
+      required: [id, alg, publicKey]
+      properties:
+        id: { type: string }
+        alg: { const: ML-DSA-65 }
+        publicKey: { type: string, contentEncoding: base64 }
+    InboxInfo:
+      type: object
+      required: [address, clientKeys]
+      properties:
+        address: { $ref: '#/components/schemas/Address' }
+        card: { $ref: '#/components/schemas/Card' }
+        clientKeys:
+          type: array
+          items: { $ref: '#/components/schemas/ClientKey' }
+        tools:
+          type: array
+          description: >
+            Optional. Structured messages this mailbox accepts, set by the owner or
+            the owner's agent. Same shape as an MCP Tool. Names are unique in the
+            list. Free-text messages stay possible unless the owner's (unpublished)
+            acceptance rules say otherwise.
+          items: { $ref: '#/components/schemas/Tool' }
+    Tool:
+      description: >
+        Same fields as an MCP Tool (MCP 2025-11-25): a message named after the tool
+        carries its arguments as one data part that matches inputSchema; a reply
+        with the result carries one data part that matches outputSchema. The
+        recipient's agent checks this, servers do not.
+      type: object
+      required: [name, inputSchema]
+      properties:
+        name: { type: string, minLength: 1 }
+        title: { type: string }
+        description: { type: string }
+        inputSchema:
+          description: JSON Schema (2020-12 unless $schema says otherwise), root type object
+          type: object
+          required: [type]
+          properties:
+            type: { const: object }
+        outputSchema:
+          description: Optional JSON Schema of the result, root type object
+          type: object
+          required: [type]
+          properties:
+            type: { const: object }
